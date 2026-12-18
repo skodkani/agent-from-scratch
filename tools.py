@@ -1,3 +1,5 @@
+from tool_registry import ToolRegistry
+
 GET_POD_STATUS_TOOL = {
     "type": "function",
     "name": "get_pod_status",
@@ -57,6 +59,9 @@ POD_LOGS = {
     "booking-service": "Missing database configuration",
 }
 
+registry = ToolRegistry()
+
+@registry.register
 def get_pod_status(namespace : str) -> dict:
     """
     Retrieve the status of pods in the kubernetes namespace.
@@ -66,6 +71,7 @@ def get_pod_status(namespace : str) -> dict:
         "pods": POD_LIST,
     }
 
+@registry.register
 def get_pod_logs(namespace: str, pod_name: str) -> dict:
     """
     Retrieve the logs for the specified pod in the specified name space.
@@ -80,9 +86,6 @@ def get_pod_logs(namespace: str, pod_name: str) -> dict:
         "pod_name": pod_name,
         "logs": [POD_LOGS.get(pod_name)]
     }
-
-TOOL_REGISTRY = {"get_pod_status": get_pod_status, "get_pod_logs": get_pod_logs}
     
-
 if __name__ == "__main__":
-    print(get_pod_status("production"))
+    print(TOOL_REGISTRY)

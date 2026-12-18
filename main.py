@@ -1,7 +1,6 @@
 from llm import OpenAIClient
-from tools import TOOLS, TOOL_REGISTRY
+from tools import TOOLS, registry
 from tool_executor import ToolExecutor
-import json
 from dotenv import load_dotenv
 import os
 import sys
@@ -12,7 +11,8 @@ from agent import Agent
 load_dotenv()
 
 llm = OpenAIClient()
-tool_executor = ToolExecutor(registry=TOOL_REGISTRY)
+
+tool_executor = ToolExecutor(registry=registry)
 
 try:
     MAX_ATTEMPT = int(os.getenv("MAX_ATTEMPT", "10"))

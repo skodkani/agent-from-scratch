@@ -1,8 +1,10 @@
 import json
 import inspect
+from tool_registry import ToolRegistry
+from tools import registry
 
 class ToolExecutor:
-    def __init__(self, registry: dict):
+    def __init__(self, registry: ToolRegistry):
         self.registry = registry
 
     def execute(self, name: str, arguments: str):
@@ -19,7 +21,7 @@ class ToolExecutor:
 
         ## Get the function object
         try:
-            func = self.registry[name]
+            func = self.registry.get(name)
         except KeyError as e:
             # Fuction name is not in the tool registry
             return {"success": False, "error": f"Unknown_tool {name}"}
@@ -55,3 +57,9 @@ class ToolExecutor:
             return {"success": False, "error": f"Function Error: {str(e)}"}
         else:
             return {"success" : True, "result": output}
+
+
+if __name__ =="__main__":
+    te = ToolExecutor(registry=registry)
+
+    print(te.execute("get_pod_logs", json.dumps({"namespace":"production","pod_name":"unknown"})))
