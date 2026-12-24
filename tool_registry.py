@@ -1,3 +1,4 @@
+from schema_generator import generate_tool_schema
 class ToolRegistry:
     def __init__(self):
         self._registry={}
@@ -16,5 +17,12 @@ class ToolRegistry:
 
     def get(self, name: str):
         return self._registry[name]
+
+    def get_tool_schemas(self):
+        result = []
+        for _, func_obj in self._registry.items():
+            result.append(generate_tool_schema(func_obj))
+
+        return result
 
 

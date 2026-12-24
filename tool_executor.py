@@ -2,6 +2,7 @@ import json
 import inspect
 from tool_registry import ToolRegistry
 from tools import registry
+import asyncio
 
 class ToolExecutor:
     def __init__(self, registry: ToolRegistry):
@@ -9,6 +10,7 @@ class ToolExecutor:
 
     def execute(self, name: str, arguments: str):
         # Json Deserialization
+        
         try:
             arguments = json.loads(arguments)
         except json.JSONDecodeError as e:
@@ -51,13 +53,46 @@ class ToolExecutor:
                 return {"success": False, "error": f"Parameter \'{key}\' expects {expected_type.__name__} but received {type(value).__name__}"}
         
         try:
-            print(f"Executing the func {func} Argument: {arguments}")
+            #print(f"Executing the func {func} Argument: {arguments}")
             output = func(**arguments)
         except  Exception as e:
             return {"success": False, "error": f"Function Error: {str(e)}"}
         else:
             return {"success" : True, "result": output}
 
+    async def execute_async(self, name: str, arguments: str):
+        awaitable = asyncio.to_thread(self.execute, name, arguments)
+        return await awaitable
+
+    async def execute_many(self, tool_calls: list[dict]) -> list[dict]:
+        if not tool_calls:
+            return []
+        
+        # Coroutine object
+        couroutine_obj = []
+
+        # Function couroute
+        for tool_call in tool_calls:
+            couroutine_obj.append(self.execute_async(tool_call['name'], tool_call['arguments']))
+
+        result = await asyncio.gather(*couroutine_obj, return_exceptions=True)
+
+        normalized_output = []
+
+        for tool_call, output in zip(tool_calls, result):
+
+            if isinstance(output, asyncio.CancelledError):
+                raise output
+    
+            if isinstance(output, Exception):
+                output = {'success': False, 'error': str(output)}
+
+    
+            output["call_id"] = tool_call["call_id"]
+
+            normalized_output.append(output)
+        
+        return normalized_output
 
 if __name__ =="__main__":
     te = ToolExecutor(registry=registry)

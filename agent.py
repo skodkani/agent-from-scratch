@@ -1,6 +1,7 @@
 from llm import LLMClient
 from tool_executor import ToolExecutor
 import json
+import asyncio
 
 class Agent:
 
@@ -31,17 +32,15 @@ class Agent:
             if not func_call:
                 break
 
-            for tool_call in func_call:
-                print("Name: ", tool_call.name)
-                print("Arguments: ", tool_call.arguments)
-                print("Call ID: ", tool_call.call_id)
-                print("Arguments type: ", type(tool_call.arguments))
-                result = {"type": "function_call_output", "call_id": tool_call.call_id}
-                output = self.tool_exec.execute(name=tool_call.name, arguments=tool_call.arguments)
+            results = asyncio.run(self.tool_exec.execute_many(func_call))
 
-                result["output"] = json.dumps(output)
-                
-                tools_output.append(result)
+            #print(f"Output of the function xall {results}")
+            for result in results:
+                call_id = result.pop("call_id")
+                output = {"type": "function_call_output", "call_id": call_id}
+                output['output'] = json.dumps(result)
+
+                tools_output.append(output)
 
             response = self.llm.generate(prompt=tools_output, tools=self.tools, previous_response_id=response.id)
 

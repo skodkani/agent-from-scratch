@@ -37,8 +37,6 @@ GET_POD_LOGS_TOOL = {
     "strict": True
 }
 
-TOOLS = [GET_POD_STATUS_TOOL, GET_POD_LOGS_TOOL]
-
 POD_LIST = [
     {
         "name": "api-gateway",
@@ -80,12 +78,13 @@ def get_pod_logs(namespace: str, pod_name: str) -> dict:
     if pod_name not in POD_LOGS:
         raise ValueError(f"Pod {pod_name} not found..")
 
-    print(f"namespace: {namespace}, pod_name: {pod_name}")
+    #print(f"namespace: {namespace}, pod_name: {pod_name}")
     return {
         "namespace": namespace,
         "pod_name": pod_name,
         "logs": [POD_LOGS.get(pod_name)]
     }
-    
+
+TOOLS = registry.get_tool_schemas()
 if __name__ == "__main__":
-    print(TOOL_REGISTRY)
+    print(registry._registry)
