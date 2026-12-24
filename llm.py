@@ -58,12 +58,17 @@ class OpenAIClient(LLMClient):
 
         return response
 
-    def extract_tools_calls(self, response):
+    def extract_tools_calls(self, response) -> list[dict]:
         tools_call = []
 
         for output in response.output:
             if output.type == "function_call":
-                tools_call.append(output)
+                tool_call = {}
+                tool_call['name'] = output.name
+                tool_call['arguments'] = output.arguments
+                tool_call['call_id'] = output.call_id
+                tools_call.append(tool_call)
+
 
         return tools_call
             
