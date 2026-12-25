@@ -6,6 +6,7 @@ import json
 from tools import get_pod_logs
 import threading
 import time
+from error_handling.error_classifier import ErrorCategory
 
 def test_execute_many_partial_failure(monkeypatch):
 
@@ -156,3 +157,23 @@ def test_execute_async_timeout():
     ]
 
     assert asyncio.run(tool_exec.execute_many(tool_calls=tool_calls))==[{'success': False, 'error': f"Tool 'sample_tool' execution timed out", 'call_id':'call_001'}]
+
+def test_execute_tool_connection_refused():
+
+    # Create an isolated registry
+    registry = ToolRegistry()
+    tool_exec = ToolExecutor(registry=registry, timeout=2)
+
+    @registry.register
+    def sample_tool():
+        raise ConnectionRefusedError("Connection Refused Error..")
+
+    tool_calls = [
+        {
+            "call_id": "call_001",
+            "name": "sample_tool",
+            "arguments": "{}"
+        }
+    ]
+
+    assert asyncio.run(tool_exec.execute_many(tool_calls=tool_calls))==[{'success': False, 'error': {'type': 'ConnectionRefusedError', 'message': "Connection Refused Error..", 'category': ErrorCategory.TRANSIENT}, 'call_id': 'call_001'}]
