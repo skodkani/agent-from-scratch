@@ -24,3 +24,6 @@ __pycache__/
 
 # Logs
 *.log
+
+# Temporary learning experiments
+/timeout.py

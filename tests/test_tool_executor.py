@@ -5,6 +5,7 @@ import asyncio
 import json
 from tools import get_pod_logs
 import threading
+import time
 
 def test_execute_many_partial_failure(monkeypatch):
 
@@ -123,4 +124,35 @@ def test_execute_many_cancellation_error(monkeypatch):
         )
 
 
+@pytest.mark.parametrize(
+    "timeout",
+    [0, -1, float("inf"), float("-inf"), float("nan")]
+)
+def test_invalid_timeout(timeout):
+    # Create an isolated registry
+    registry = ToolRegistry()
 
+    # Verify ToolExecutor raises ValueError
+    with pytest.raises(ValueError):
+        ToolExecutor(registry=registry, timeout=timeout)
+
+def test_execute_async_timeout():
+
+    # Create an isolated registry
+    registry = ToolRegistry()
+    tool_exec = ToolExecutor(registry=registry, timeout=2)
+
+    @registry.register
+    def sample_tool():
+        print("Executing the Sample tool Function")
+        time.sleep(10)
+
+    tool_calls = [
+        {
+            "call_id": "call_001",
+            "name": "sample_tool",
+            "arguments": "{}"
+        }
+    ]
+
+    assert asyncio.run(tool_exec.execute_many(tool_calls=tool_calls))==[{'success': False, 'error': f"Tool 'sample_tool' execution timed out", 'call_id':'call_001'}]

@@ -3,10 +3,16 @@ import inspect
 from tool_registry import ToolRegistry
 from tools import registry
 import asyncio
+import math
 
 class ToolExecutor:
-    def __init__(self, registry: ToolRegistry):
+    def __init__(self, registry: ToolRegistry, timeout: float=10.0):
+
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError(f"Timeout passed to the Tool Executor is not valid. Got {timeout}")
+
         self.registry = registry
+        self.timeout = timeout
 
     def execute(self, name: str, arguments: str):
         # Json Deserialization
@@ -62,7 +68,11 @@ class ToolExecutor:
 
     async def execute_async(self, name: str, arguments: str):
         awaitable = asyncio.to_thread(self.execute, name, arguments)
-        return await awaitable
+        try:
+            result = await asyncio.wait_for(awaitable, timeout=self.timeout)
+        except asyncio.TimeoutError:
+            result = {'success': False, 'error': f"Tool '{name}' execution timed out"}
+        return result
 
     async def execute_many(self, tool_calls: list[dict]) -> list[dict]:
         if not tool_calls:
