@@ -5,6 +5,10 @@ from tools import registry
 import asyncio
 import math
 
+from error_handling.exceptions import ToolNotFoundError
+
+from error_handling.error_result import build_error_result
+
 class ToolExecutor:
     def __init__(self, registry: ToolRegistry, timeout: float=10.0):
 
@@ -21,18 +25,18 @@ class ToolExecutor:
             arguments = json.loads(arguments)
         except json.JSONDecodeError as e:
             # Json Decode failure
-            return {"success": False, "error": "Json Decode Error."}
+            return build_error_result(e)
 
         ## Argument passed not a dictionary
         if not (isinstance(arguments, dict)):
-            return {"success": False, "error": "Structure Error: Passed in argument is not a dictionary"}
+            return build_error_result(ValueError(f"Argument passed is not a dictionary. Got {arguments}"))
 
         ## Get the function object
         try:
             func = self.registry.get(name)
-        except KeyError as e:
+        except KeyError:
             # Fuction name is not in the tool registry
-            return {"success": False, "error": f"Unknown_tool {name}"}
+            return build_error_result(ToolNotFoundError(f"Function is not in the registry, Got {name}"))
 
         ## Check if the passed in tool arguments are defined in the function.
         # Bind help us to check that
@@ -41,7 +45,7 @@ class ToolExecutor:
             bound = signature.bind(**arguments)
         except TypeError as e:
             ## Arguments passed are not correct.
-            return {"success": False, "error": f"Argument passed are not right {str(e)}"}
+            return build_error_result(e)
 
         # Check for the type of the argument passed from LLM is correct or not.
         # Signature object has the parameters and it annotations.
@@ -56,13 +60,12 @@ class ToolExecutor:
                 continue
 
             if type(value) is not expected_type:
-                return {"success": False, "error": f"Parameter \'{key}\' expects {expected_type.__name__} but received {type(value).__name__}"}
-        
+                return build_error_result(TypeError(f"Parameter \'{key}\' expects {expected_type.__name__} but received {type(value).__name__}"))        
         try:
             #print(f"Executing the func {func} Argument: {arguments}")
             output = func(**arguments)
         except  Exception as e:
-            return {"success": False, "error": f"Function Error: {str(e)}"}
+            return build_error_result(e)
         else:
             return {"success" : True, "result": output}
 
@@ -71,7 +74,7 @@ class ToolExecutor:
         try:
             result = await asyncio.wait_for(awaitable, timeout=self.timeout)
         except asyncio.TimeoutError:
-            result = {'success': False, 'error': f"Tool '{name}' execution timed out"}
+            result = build_error_result(TimeoutError(f"Tool '{name}' execution timed out after {self.timeout} seconds"))
         return result
 
     async def execute_many(self, tool_calls: list[dict]) -> list[dict]:
@@ -95,7 +98,8 @@ class ToolExecutor:
                 raise output
     
             if isinstance(output, Exception):
-                output = {'success': False, 'error': str(output)}
+                output = build_error_result(output)
+                #output = {'success': False, 'error': str(output)}
 
     
             output["call_id"] = tool_call["call_id"]
