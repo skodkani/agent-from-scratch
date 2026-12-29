@@ -1,8 +1,8 @@
 import inspect
 
 from schema_generator import extract_function_metadata, map_python_type, generate_type_schema, extract_required_parameters, generate_tool_schema
-from tools import get_pod_logs, get_pod_status
-from tool_registry import ToolRegistry
+from tools.tools import get_pod_logs, get_pod_status
+from tools.tool_registry import ToolRegistry
 import pytest
 
 
