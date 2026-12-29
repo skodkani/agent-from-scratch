@@ -1,22 +1,27 @@
 import json
 import inspect
-from tool_registry import ToolRegistry
-from tools import registry
+from tools.tool_registry import ToolRegistry
 import asyncio
 import math
 
 from error_handling.exceptions import ToolNotFoundError
 
 from error_handling.error_result import build_error_result
+from retry_policy import RetryPolicy
+from error_handling.error_classifier import ErrorCategory
 
-class ToolExecutor:
-    def __init__(self, registry: ToolRegistry, timeout: float=10.0):
+class ToolExecutor: 
+    def __init__(self, registry: ToolRegistry, retry_policy: RetryPolicy | None=None, timeout: float=10.0):
 
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError(f"Timeout passed to the Tool Executor is not valid. Got {timeout}")
 
         self.registry = registry
         self.timeout = timeout
+
+        self.retry_policy = (
+            retry_policy if retry_policy is None else RetryPolicy()
+        )
 
     def execute(self, name: str, arguments: str):
         # Json Deserialization
@@ -69,12 +74,41 @@ class ToolExecutor:
         else:
             return {"success" : True, "result": output}
 
-    async def execute_async(self, name: str, arguments: str):
+    async def _execute_once(self, name: str, arguments: str):
         awaitable = asyncio.to_thread(self.execute, name, arguments)
         try:
             result = await asyncio.wait_for(awaitable, timeout=self.timeout)
         except asyncio.TimeoutError:
             result = build_error_result(TimeoutError(f"Tool '{name}' execution timed out after {self.timeout} seconds"))
+        return result
+
+    async def execute_async(self, name: str, arguments: str):
+        for attempt in range(1, self.retry_policy.max_attempts+1):
+            result = await self._execute_once(name=name, arguments=arguments)
+
+            # Result success
+            if result['success']:
+                return result
+
+            # Skipping timeout error for retry.
+            exception_type = result['error']['type']
+            if exception_type == "TimeoutError":
+                return result
+            
+            # Category.
+            category =  result['error']['category']
+            if category != ErrorCategory.TRANSIENT:
+                return result
+            
+            # Tool Metadata
+            tool_metadata = self.registry.get_metadata(name=name)
+
+            # Should the tool be tried out.
+            if not self.retry_policy.should_retry(metadata=tool_metadata, category=category, attempt=attempt):
+                return result
+
+            # Sleep before retry
+            await asyncio.sleep(self.retry_policy.calculate_delay(attempt=attempt))
         return result
 
     async def execute_many(self, tool_calls: list[dict]) -> list[dict]:

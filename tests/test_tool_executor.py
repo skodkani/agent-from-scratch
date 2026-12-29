@@ -1,12 +1,13 @@
 import pytest
-from tool_registry import  ToolRegistry
-from tool_executor import ToolExecutor
+from tools.tool_registry import ToolRegistry
+from tools.tool_executor import ToolExecutor
 import asyncio
 import json
-from tools import get_pod_logs
+from tools.tools import get_pod_logs
 import threading
 import time
 from error_handling.error_classifier import ErrorCategory
+from retry_policy import RetryPolicy
 
 def test_execute_many_partial_failure(monkeypatch):
 
@@ -48,7 +49,7 @@ def test_execute_many_partial_failure(monkeypatch):
     assert len(results) == len(tool_calls)
     for tool_call, result in zip(tool_calls, results):
         if tool_call['name'] == "failing_tool":
-            assert result == {'success': False, 'error': 'Tool calling failing_tool Failed.', 'call_id': 'call_002'}
+            assert result == {'success': False, 'error': {'type': 'RuntimeError', 'message': 'Tool calling failing_tool Failed.', 'category': ErrorCategory.UNKNOWN}, 'call_id': 'call_002'} 
         else:
             assert result == {'success': True, 'result': {'namespace': 'production', 'pod_name': 'booking-service', 'logs': ['Missing database configuration']}, 'call_id': 'call_001'}
 
@@ -156,7 +157,7 @@ def test_execute_async_timeout():
         }
     ]
 
-    assert asyncio.run(tool_exec.execute_many(tool_calls=tool_calls))==[{'success': False, 'error': f"Tool 'sample_tool' execution timed out", 'call_id':'call_001'}]
+    assert asyncio.run(tool_exec.execute_many(tool_calls=tool_calls))==[{'success': False, 'error': {'type': 'TimeoutError', 'message': "Tool 'sample_tool' execution timed out after 2 seconds", 'category': ErrorCategory.TRANSIENT}, 'call_id':'call_001'}]
 
 def test_execute_tool_connection_refused():
 
@@ -177,3 +178,340 @@ def test_execute_tool_connection_refused():
     ]
 
     assert asyncio.run(tool_exec.execute_many(tool_calls=tool_calls))==[{'success': False, 'error': {'type': 'ConnectionRefusedError', 'message': "Connection Refused Error..", 'category': ErrorCategory.TRANSIENT}, 'call_id': 'call_001'}]
+
+
+def test_retry_transient_then_success(monkeypatch):
+
+    registry = ToolRegistry()
+    policy = RetryPolicy(max_attempts=3)
+
+    executor = ToolExecutor(
+        registry=registry,
+        retry_policy=policy
+    )
+
+    attempts = 0
+    sleep_calls = []
+    async def fake_sleep(delay):
+        sleep_calls.append(delay)
+    
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+
+    @registry.register(idempotent=True)
+    def sample_tool():
+        nonlocal attempts
+
+        attempts += 1
+
+        # Your implementation
+        if attempts < 3:
+            raise ConnectionRefusedError("Connection refused error.")
+        
+        return "success"
+
+    
+    tool_calls = [
+        {
+            "call_id": "call_001",
+            "name": "sample_tool",
+            "arguments": "{}"
+        }
+    ]
+    assert asyncio.run(executor.execute_many(tool_calls=tool_calls)) == [{'success': True, 'result': 'success', 'call_id': 'call_001'}]
+
+    assert attempts == 3
+    assert len(sleep_calls) == 2
+    print(f"Sleep Calls: {sleep_calls}")
+
+
+def test_retry_failure(monkeypatch):
+
+    registry = ToolRegistry()
+    policy = RetryPolicy(max_attempts=3)
+
+    executor = ToolExecutor(
+        registry=registry,
+        retry_policy=policy
+    )
+
+    attempts = 0
+    sleep_calls = []
+    async def fake_sleep(delay):
+        sleep_calls.append(delay)
+    
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+
+    @registry.register(idempotent=True)
+    def sample_tool():
+        nonlocal attempts
+
+        attempts += 1
+
+        # Your implementation
+        if attempts <= 3:
+            raise ConnectionRefusedError("Connection refused error.")
+        
+        return "success"
+
+    
+    tool_calls = [
+        {
+            "call_id": "call_001",
+            "name": "sample_tool",
+            "arguments": "{}"
+        }
+    ]
+    assert asyncio.run(executor.execute_many(tool_calls=tool_calls)) == [{'success': False, 'error': {'type': 'ConnectionRefusedError', 'message': 'Connection refused error.', 'category': ErrorCategory.TRANSIENT}, 'call_id': 'call_001'}]
+
+def test_retry_non_idempotent(monkeypatch):
+
+    registry = ToolRegistry()
+    policy = RetryPolicy(max_attempts=3)
+
+    executor = ToolExecutor(
+        registry=registry,
+        retry_policy=policy
+    )
+
+    attempts = 0
+    sleep_calls = []
+    async def fake_sleep(delay):
+        sleep_calls.append(delay)
+    
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+
+    @registry.register(idempotent=False)
+    def sample_tool():
+        nonlocal attempts
+
+        attempts += 1
+
+        # Your implementation
+        raise ConnectionRefusedError("Connection refused error.")
+
+    tool_calls = [
+        {
+            "call_id": "call_001",
+            "name": "sample_tool",
+            "arguments": "{}"
+        }
+    ]
+    assert asyncio.run(executor.execute_many(tool_calls=tool_calls)) == [{'success': False, 'error': {'type': 'ConnectionRefusedError', 'message': 'Connection refused error.', 'category': ErrorCategory.TRANSIENT}, 'call_id': 'call_001'}]
+    assert attempts == 1
+    assert len(sleep_calls) == 0
+
+
+@pytest.mark.parametrize(
+    "exception, expected_category",
+    [
+        (
+            ValueError("Invalid argument"),
+            ErrorCategory.PERMANENT
+        ),
+        (
+            TypeError("Invalid type"),
+            ErrorCategory.PERMANENT
+        ),
+        (
+            RuntimeError("Unexpected failure"),
+            ErrorCategory.UNKNOWN
+        )
+    ]
+)
+def test_retry_non_transient(
+    monkeypatch,
+    exception,
+    expected_category
+):
+
+    registry = ToolRegistry()
+    policy = RetryPolicy(max_attempts=3)
+
+    executor = ToolExecutor(
+        registry=registry,
+        retry_policy=policy
+    )
+
+    attempts = 0
+    sleep_calls = []
+    async def fake_sleep(delay):
+        sleep_calls.append(delay)
+    
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+
+    @registry.register(idempotent=True)
+    def sample_tool():
+        nonlocal attempts
+
+        attempts += 1
+
+        # Your implementation
+        raise exception
+
+    tool_calls = [
+        {
+            "call_id": "call_001",
+            "name": "sample_tool",
+            "arguments": "{}"
+        }
+    ]
+    assert asyncio.run(executor.execute_many(tool_calls=tool_calls)) == [{'success': False, 'error': {'type': type(exception).__name__, 'message': str(exception), 'category': expected_category}, 'call_id': 'call_001'}]
+    assert attempts == 1
+    assert len(sleep_calls) == 0
+
+
+def test_retry_timeout_error(monkeypatch):
+
+    registry = ToolRegistry()
+    policy = RetryPolicy(max_attempts=3)
+
+    executor = ToolExecutor(
+        registry=registry,
+        retry_policy=policy
+    )
+
+    attempts = 0
+    sleep_calls = []
+    async def fake_sleep(delay):
+        sleep_calls.append(delay)
+    
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+
+    @registry.register(idempotent=True)
+    def sample_tool():
+        nonlocal attempts
+
+        attempts += 1
+
+        # Your implementation
+        raise TimeoutError("Tool execution timed out")
+
+    tool_calls = [
+        {
+            "call_id": "call_001",
+            "name": "sample_tool",
+            "arguments": "{}"
+        }
+    ]
+    assert asyncio.run(executor.execute_many(tool_calls=tool_calls)) == [{'success': False, 'error': {'type': 'TimeoutError', 'message': 'Tool execution timed out', 'category': ErrorCategory.TRANSIENT}, 'call_id': 'call_001'}]
+    assert attempts == 1
+    assert len(sleep_calls) == 0
+
+
+def test_retry_executor_timeout(monkeypatch):
+
+    registry = ToolRegistry()
+    policy = RetryPolicy(max_attempts=3)
+
+    executor = ToolExecutor(
+        registry=registry,
+        retry_policy=policy,
+        timeout = 0.1,
+    )
+
+    attempts = 0
+    sleep_calls = []
+    async def fake_sleep(delay):
+        sleep_calls.append(delay)
+    
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+
+    @registry.register(idempotent=True)
+    def sample_tool():
+        nonlocal attempts
+
+        attempts += 1
+
+        # Your implementation
+        time.sleep(0.5)
+
+    tool_calls = [
+        {
+            "call_id": "call_001",
+            "name": "sample_tool",
+            "arguments": "{}"
+        }
+    ]
+    assert asyncio.run(executor.execute_many(tool_calls=tool_calls)) == [{'success': False, 'error': {'type': 'TimeoutError', 'message': 'Tool \'sample_tool\' execution timed out after 0.1 seconds', 'category': ErrorCategory.TRANSIENT}, 'call_id': 'call_001'}]
+    assert attempts == 1
+    assert len(sleep_calls) == 0
+
+def test_retry_cancellation_during_backoff(monkeypatch):
+
+    registry = ToolRegistry()
+    policy = RetryPolicy(max_attempts=3)
+
+    executor = ToolExecutor(
+        registry=registry,
+        retry_policy=policy,
+    )
+
+    attempts = 0
+    sleep_calls = []
+    async def fake_sleep(delay):
+        sleep_calls.append(delay)
+        raise asyncio.CancelledError("Cancelling the couroutine.")
+    
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+
+    @registry.register(idempotent=True)
+    def sample_tool():
+        nonlocal attempts
+
+        attempts += 1
+
+        # Your implementation
+        raise ConnectionRefusedError("Refusing the connection.")
+
+    tool_calls = [
+        {
+            "call_id": "call_001",
+            "name": "sample_tool",
+            "arguments": "{}"
+        }
+    ]
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(executor.execute_many(tool_calls=tool_calls))
+    assert attempts == 1
+    assert len(sleep_calls) == 1
+
+
+def test_retry_success_immediate(monkeypatch):
+
+    registry = ToolRegistry()
+    policy = RetryPolicy(max_attempts=3)
+
+    executor = ToolExecutor(
+        registry=registry,
+        retry_policy=policy
+    )
+
+    attempts = 0
+    sleep_calls = []
+    async def fake_sleep(delay):
+        sleep_calls.append(delay)
+    
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+
+    @registry.register(idempotent=True)
+    def sample_tool():
+        nonlocal attempts
+
+        attempts += 1
+
+        return "success"
+
+    
+    tool_calls = [
+        {
+            "call_id": "call_001",
+            "name": "sample_tool",
+            "arguments": "{}"
+        }
+    ]
+    assert asyncio.run(executor.execute_many(tool_calls=tool_calls)) == [{'success': True, 'result': 'success', 'call_id': 'call_001'}]
+
+    assert attempts == 1
+    assert len(sleep_calls) == 0
+    print(f"Sleep Calls: {sleep_calls}")

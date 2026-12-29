@@ -1,6 +1,6 @@
 from llm import OpenAIClient
-from tools import registry
-from tool_executor import ToolExecutor
+from tools.tools import registry
+from tools.tool_executor import ToolExecutor
 from dotenv import load_dotenv
 import os
 import sys

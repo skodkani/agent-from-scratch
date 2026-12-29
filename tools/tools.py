@@ -1,4 +1,4 @@
-from tool_registry import ToolRegistry
+from .tool_registry import ToolRegistry
 
 GET_POD_STATUS_TOOL = {
     "type": "function",
